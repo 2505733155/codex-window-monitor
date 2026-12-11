@@ -103,6 +103,34 @@ test('blocked windows sort last with either idle-first setting and keep their re
  page.send([{...blocked,blocked:false,blockReason:''},busy,idle]);assert.deepEqual(order(),['blocked','busy','idle']);
 });
 
+test('blocking editor confirms on Enter and leaves Shift+Enter and IME keys alone',async()=>{
+ const requests=[];
+ const page=browser({fetch:async(url,options)=>{requests.push({url,...JSON.parse(options.body)});return {ok:true,json:async()=>({blocked:true})};}});
+ const input=page.nodes.get('block-reason'),form=page.nodes.get('block-form'),dialog=page.nodes.get('block-dialog');
+ let submission;
+ form.requestSubmit=()=>{submission=form.listeners.submit({preventDefault(){}});};
+ const keydown=options=>{
+  let prevented=false;
+  input.listeners.keydown({key:'Enter',preventDefault(){prevented=true;},...options});
+  return prevented;
+ };
+ for(const [row,label] of [[sampleRow,'标记阻塞'],[{...sampleRow,blocked:true,blockReason:'旧原因'},'编辑原因']]){
+  page.send([row]);page.all().find(node=>node.tagName==='button'&&node.textContent===label).listeners.click();
+  const reason=label+'\n等待资料';input.value=reason;
+  const previousCount=requests.length;
+  assert.equal(keydown({shiftKey:true}),false);
+  assert.equal(keydown({isComposing:true}),false);
+  assert.equal(keydown({keyCode:229}),false);
+  assert.equal(requests.length,previousCount);
+  assert.equal(dialog.open,true);
+  assert.equal(keydown({}),true);
+  await submission;
+  assert.equal(requests.length,previousCount+1);
+  assert.deepEqual(requests.at(-1),{url:'/api/block',rowId:sampleRow.id,blocked:true,reason});
+  assert.equal(dialog.open,false);
+ }
+});
+
 test('blocking editor preserves typed reasons across live updates and permits retry and restore',async()=>{
  const requests=[];let fail=false;
  const page=browser({fetch:async(url,options)=>{requests.push({url,...JSON.parse(options.body)});return {ok:!fail,json:async()=>fail?{error:'窗口已离线'}:{blocked:JSON.parse(options.body).blocked}};}});

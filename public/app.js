@@ -144,6 +144,11 @@ $('search').addEventListener('input',()=>{save();render();});$('idle-first').add
 $('close-detail').addEventListener('click',()=>$('detail').close());$('detail').addEventListener('click',event=>{if(event.target===$('detail')){const r=$('detail').getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)$('detail').close();}});
 $('close-window-picker')?.addEventListener('click',()=>{if(!navigating)$('window-picker').close();});
 $('window-picker')?.addEventListener('cancel',event=>{if(navigating)event.preventDefault();});
+$('block-reason')?.addEventListener('keydown',event=>{
+ if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229)return;
+ event.preventDefault();
+ if(!event.repeat)$('block-form').requestSubmit();
+});
 $('block-form')?.addEventListener('submit',event=>{event.preventDefault();return setWindowBlocked(blockRowId,true,$('block-reason').value);});
 for(const id of ['cancel-block','close-block'])$(id)?.addEventListener('click',()=>{if(!blockSaving)$('block-dialog').close();});
 $('block-dialog')?.addEventListener('cancel',event=>{if(blockSaving)event.preventDefault();});
