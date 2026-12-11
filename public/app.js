@@ -7,7 +7,7 @@ let blockRowId=null,blockSaving=false;
 try{filter=localStorage.getItem('codex-filter')||'all';$('search').value=localStorage.getItem('codex-search')||'';$('idle-first').checked=localStorage.getItem('codex-idle-first')!=='false';}catch{}
 if(!['all','idle','busy','other'].includes(filter))filter='all';
 function element(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;}
-function effective(row){return linked&&snapshot.connection==='connected'?row:{...row,status:'unknown',awaitingInput:false,pendingInputCount:0,inputSync:'unknown',reason:'连接已中断，状态未确认'};}
+function effective(row){return linked&&(row.application==='workbuddy'||snapshot.connection==='connected')?row:{...row,status:'unknown',awaitingInput:false,pendingInputCount:0,inputSync:'unknown',reason:'连接已中断，状态未确认'};}
 function statusLabel(row){return row.awaitingInput?(row.status==='idle'?'等待回答':(labels[row.status]||'未知')+' · 待回答'):labels[row.status]||'未知';}
 function inputNote(row){
  const count=row.pendingInputCount||0,sync=row.inputSync;
@@ -39,14 +39,14 @@ function render(){
  for(const key of Object.keys(counts))$('count-'+key).textContent=counts[key];
  document.querySelectorAll('[data-filter]').forEach(button=>{button.classList.toggle('active',button.dataset.filter===filter);button.setAttribute('aria-pressed',String(button.dataset.filter===filter));});
  const body=$('rows');body.replaceChildren();
- if(!visible.length){const tr=element('tr'),td=element('td','empty',rows.length?'没有匹配的窗口':'尚未发现 Codex 窗口；请确认 VS Code 中已打开 Codex 面板。');td.colSpan=4;tr.append(td);body.append(tr);}
+ if(!visible.length){const tr=element('tr'),td=element('td','empty',rows.length?'没有匹配的窗口':'尚未发现窗口；请打开 VS Code 的 Codex 面板或 WorkBuddy。');td.colSpan=4;tr.append(td);body.append(tr);}
  for(const row of visible){
   const tr=element('tr',row.blocked?'blocked-row':''),projectCell=element('td'),project=element('div','project'),folder=element('span','folder','▱'),info=element('div'),name=element('div','project-name',row.name);
   folder.setAttribute('aria-hidden','true');
   if(row.mapping==='ambiguous'||row.displayKind==='panel')name.append(element('span','short-id',panelId(row,6)));
   if(row.sessionCount>1)name.append(element('span','session-count',row.sessionCount+' 个会话'));
   if(row.blocked)name.append(element('span','block-tag','已阻塞'));
-  const projectText=row.cwd||(row.projectAmbiguous?'会话项目：'+[...new Set((row.sessions||[]).map(session=>session.name).filter(Boolean))].join('、'):'目录待识别');
+  const projectText=row.application==='workbuddy'?'桌面应用':row.cwd||(row.projectAmbiguous?'会话项目：'+[...new Set((row.sessions||[]).map(session=>session.name).filter(Boolean))].join('、'):'目录待识别');
   const directory=element('div','project-path',projectText);directory.title=projectText;info.append(name,directory);
   if(panelNote(row))info.append(element('div','state-note',panelNote(row)));
   if(row.sharedSessionCount)info.append(element('div','state-note',row.sharedSessionCount+' 个共享会话（其他面板也在查看）'));
@@ -62,8 +62,8 @@ function render(){
   actionCell.append(actions);
   tr.append(projectCell,statusCell,timeCell,actionCell);body.append(tr);
  }
- $('showing').textContent='显示 '+visible.length+' / '+rows.length+' 个面板或待归属会话 · 共 '+(snapshot.sessionCount??rows.length)+' 个独立会话';
- $('connection').textContent=linked?(snapshot.connection==='connected'?'● 实时连接':'○ 等待 Codex'):'○ 页面连接中断';
+ $('showing').textContent='显示 '+visible.length+' / '+rows.length+' 个条目 · 共 '+(snapshot.sessionCount??rows.length)+' 个独立 Codex 会话';
+ $('connection').textContent=linked?(snapshot.connection==='connected'?'● 实时连接':(rows.some(row=>row.application==='workbuddy')?'● WorkBuddy · 等待 Codex':'○ 等待 Codex')):'○ 页面连接中断';
  const diagnostic=snapshot.diagnostic;
  $('notice').hidden=linked&&snapshot.connection==='connected'&&!diagnostic?.active;
  const bytes=value=>value>=1048576?(value/1048576).toFixed(2)+' MiB':value>=1024?(value/1024).toFixed(2)+' KiB':value+' B';
@@ -73,9 +73,12 @@ function render(){
 function renderDetail(){
  const original=snapshot.rows.find(row=>row.id===selectedId);if(!original){$('detail').close();return;}const row=effective(original);
  $('detail-title').textContent=row.name;$('detail-fields').replaceChildren();
- const fields=[['会话项目目录',row.cwd||'待识别'],['Codex 状态',statusLabel(row)+' · '+stateNote(row)],['状态持续',duration(row,true)],['窗口对应',panelNote(row)||'窗口归属待确认'],['最后确认',row.lastSeen?new Date(row.lastSeen).toLocaleString():'尚未确认'],['面板标识',row.viewClientId?panelId(row,8):'尚未确认'],['会话数量',String(row.sessionCount||1)]];
+ const fields=row.application==='workbuddy'
+  ?[['WorkBuddy 状态',statusLabel(row)+' · '+stateNote(row)],['状态持续',duration(row,true)],['最后确认',row.lastSeen?new Date(row.lastSeen).toLocaleString():'尚未确认']]
+  :[['会话项目目录',row.cwd||'待识别'],['Codex 状态',statusLabel(row)+' · '+stateNote(row)],['状态持续',duration(row,true)],['窗口对应',panelNote(row)||'窗口归属待确认'],['最后确认',row.lastSeen?new Date(row.lastSeen).toLocaleString():'尚未确认'],['面板标识',row.viewClientId?panelId(row,8):'尚未确认'],['会话数量',String(row.sessionCount||1)]];
  if(row.blocked)fields.splice(2,0,['阻塞原因',row.blockReason||'未填写原因']);
  for(const [title,value]of fields){const dd=element('dd',null,value);if(title==='状态持续')dd.id='detail-duration';$('detail-fields').append(element('dt',null,title),dd);}
+ const section=$('detail-session-section');if(section)section.hidden=row.application==='workbuddy';
  const list=$('detail-sessions');if(list){
   list.replaceChildren();
   for(const original of row.sessions||[row]){

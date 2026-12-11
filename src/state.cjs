@@ -33,7 +33,7 @@ function inputSummary(row,connection){
   inputSync:waiting&&!input.pendingInputCount&&input.inputSync==='complete'?'partial':input.inputSync};
 }
 class MonitorState extends EventEmitter{
- constructor({clock=Date.now}={}){super();this.clock=clock;this.rows=new Map();this.viewers=new Map();this.windowTimings=new Map();this.windowBlocks=new Map();this.panelWorkspaces=new Map();this.connection='connecting';this.connectionReason='正在连接 Codex';this.sequence=0;}
+ constructor({clock=Date.now}={}){super();this.clock=clock;this.rows=new Map();this.viewers=new Map();this.windowTimings=new Map();this.windowBlocks=new Map();this.workBuddyWindows=new Map();this.panelWorkspaces=new Map();this.connection='connecting';this.connectionReason='正在连接 Codex';this.sequence=0;}
  changed(){this.sequence++;this.windowSnapshot();this.emit('change',this.snapshot());}
  connected(){this.connection='connected';this.connectionReason='已连接 Codex';this.changed();}
  collectionError(error){
@@ -86,6 +86,20 @@ class MonitorState extends EventEmitter{
   let changed=false;
   for(const row of this.rows.values())if(row.ownerClientId===ownerId&&row.threadId===threadId&&(cwd===undefined||normalizeDirectory(row.cwd)===normalizeDirectory(cwd))){row.ideClientId=ideClientId||null;changed=true;}
   if(changed)this.changed();
+ }
+ setWorkBuddyWindows(windows){
+  const previous=this.workBuddyWindows,now=this.clock();
+  const observed=windows??[...previous.values()].map(row=>({...row,status:'unknown',reason:'暂时无法确认 WorkBuddy 窗口'}));
+  const next=new Map(observed.map(row=>{
+   const before=previous.get(row.id),sameStatus=before?.status===row.status;
+   const sinceKnown=sameStatus?before.sinceKnown:!!before&&before.status!=='unknown'&&row.status!=='unknown';
+   return [row.id,{...row,application:'workbuddy',since:sameStatus?before.since:now,sinceKnown,lastSeen:row.status==='unknown'?null:now,sessions:[]}];
+  }));
+  this.workBuddyWindows=next;
+  if(previous.size!==next.size||[...next.values()].some(row=>{
+   const before=previous.get(row.id);
+   return !before||before.status!==row.status||before.reason!==row.reason||before.name!==row.name;
+  }))this.changed();
  }
  setBlocked(rowId,blocked,reason=''){
   if(typeof rowId!=='string'||!rowId.length||rowId.length>500||typeof blocked!=='boolean'||typeof reason!=='string'||reason.length>500)throw Object.assign(new Error('无效的阻塞标记或原因过长（最多 500 字）'),{status:400});
@@ -203,11 +217,12 @@ class MonitorState extends EventEmitter{
   for(const id of this.windowTimings.keys())if(!groups.has(id))this.windowTimings.delete(id);
   // An empty panel may just be switching conversations. Explicit client
   // disconnects (or reconnect reconciliation) clear its in-memory mark.
-  for(const id of this.windowBlocks.keys())if(!groups.has(id)&&!id.startsWith('panel:'))this.windowBlocks.delete(id);
+  for(const id of this.windowBlocks.keys())if(!groups.has(id)&&!this.workBuddyWindows.has(id)&&!id.startsWith('panel:'))this.windowBlocks.delete(id);
   const counts=new Map();
   for(const row of rows){const key=directory(row);if(key)counts.set(key,(counts.get(key)||0)+1);}
   for(const row of rows)row.mapping=row.projectAmbiguous||counts.get(directory(row))>1?'ambiguous':'unconfirmed';
   const sessionCount=new Set([...groups.values()].flatMap(members=>members.map(row=>row.hostId+':'+(row.relayThreadId||row.threadId)))).size;
+  for(const row of this.workBuddyWindows.values())rows.push({...row,blocked:this.windowBlocks.has(row.id),blockReason:this.windowBlocks.get(row.id)||''});
   return {...snapshot,sessionCount,rows};
  }
  snapshot(){

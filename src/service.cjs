@@ -4,6 +4,7 @@ const {randomUUID,createHash}=require('node:crypto');const {execFile}=require('n
 const {MonitorState}=require('./state.cjs');const {Collector}=require('./collector.cjs');const {createWeb}=require('./web.cjs');
 const {WindowNavigator}=require('./windows.cjs');
 const {RelayCollector}=require('./relay-collector.cjs');
+const {WorkBuddyCollector}=require('./workbuddy.cjs');
 const defaultDir=path.join(__dirname,'../.runtime');
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function readInfo(runtimeDir){
@@ -38,10 +39,10 @@ async function startService({runtimeDir=defaultDir,port=0,endpoint,startupTimeou
   for(let n=0;n<20;n++){const info=await findRunning(runtimeDir);if(info)return {existing:true,info};await pause(100);}
   throw new Error('已有实例占用运行锁，但身份无法核实；未停止或覆盖该进程。');
  }
- let web,collector,navigator,closePromise;const instanceId=randomUUID();const state=new MonitorState();
+ let web,collector,navigator,workBuddy,closePromise;const instanceId=randomUUID();const state=new MonitorState();
  async function close(){
   if(closePromise)return closePromise;
-  closePromise=(async()=>{navigator?.close();collector?.stop();await web?.close();if(acquired)await new Promise(resolve=>lock.close(resolve));
+  closePromise=(async()=>{workBuddy?.stop();navigator?.close();collector?.stop();await web?.close();if(acquired)await new Promise(resolve=>lock.close(resolve));
    if(readInfo(runtimeDir)?.instanceId===instanceId){try{fs.unlinkSync(path.join(runtimeDir,'instance.json'));}catch{}}
   })();return closePromise;
  }
@@ -54,7 +55,9 @@ async function startService({runtimeDir=defaultDir,port=0,endpoint,startupTimeou
   const info={app:'codex-window-monitor',version:'0.1.0',pid:process.pid,instanceId,port:web.server.address().port,token:web.token,base:web.base,url:web.url,startedAt:new Date().toISOString()};
   const temporary=path.join(runtimeDir,'instance-'+instanceId+'.tmp');
   fs.writeFileSync(temporary,JSON.stringify(info,null,2),{mode:0o600});fs.renameSync(temporary,path.join(runtimeDir,'instance.json'));
+  workBuddy=new WorkBuddyCollector(navigator,windows=>state.setWorkBuddyWindows(windows));
   collector.start();
+  workBuddy.start();
   return {existing:false,info,state,close};
  }catch(error){await close();throw error;}
 }

@@ -35,7 +35,7 @@ function browser({fetch=async()=>{throw new Error('Unexpected network request');
  let now=0,tick;class Clock extends Date{static now(){return now;}}
  const context=vm.createContext({document,fetch,AbortSignal,EventSource:Stream,localStorage:{getItem:()=>null,setItem(){}},Date:Clock,setInterval(fn){tick=fn;}});
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/app.js'),'utf8'),context);
- return {nodes,context,all,setTime:value=>{now=value;},tick:()=>{streams.at(-1).handlers.heartbeat?.();tick();},send:rows=>streams.at(-1).handlers.state({data:JSON.stringify({rows,connection:'connected'})})};
+ return {nodes,context,all,setTime:value=>{now=value;},tick:()=>{streams.at(-1).handlers.heartbeat?.();tick();},send:(rows,extras={})=>streams.at(-1).handlers.state({data:JSON.stringify({rows,connection:'connected',...extras})})};
 }
 const sampleRow={id:'owner:local:thread',ownerClientId:'owner',threadId:'thread',cwd:'D:\\project',name:'project',status:'idle',reason:'等待输入',mapping:'project-match',since:0,sinceKnown:true,lastSeen:null};
 test('collection errors remain visible while reconnecting and show actionable size diagnostics',()=>{
@@ -159,7 +159,17 @@ test('viewing panels label shared sessions and keep unknown window association e
  const page=browser();page.send([{...sampleRow,id:'panel:view:local',viewClientId:'viewer',displayKind:'panel',sharedSessionCount:1},
   {...sampleRow,id:'session:orphan',displayKind:'unassigned',name:'orphan'}]);
  const text=page.nodes.get('rows').textContent;assert.match(text,/同名窗口唯一时直接前往/);assert.match(text,/1 个共享会话/);assert.match(text,/窗口归属待确认/);
- assert.match(page.nodes.get('showing').textContent,/面板或待归属会话/);
+ assert.match(page.nodes.get('showing').textContent,/2 个独立 Codex 会话/);
+});
+
+test('WorkBuddy keeps its own status when the Codex collector is disconnected',()=>{
+ const page=browser();
+ const workBuddy={id:'workbuddy:fixture',name:'WorkBuddy',application:'workbuddy',status:'busy',reason:'有任务正在执行',sessions:[]};
+ page.send([sampleRow,workBuddy],{connection:'disconnected',sessionCount:1});
+ assert.equal(page.nodes.get('count-busy').textContent,'1');
+ assert.equal(page.nodes.get('count-idle').textContent,'0');
+ assert.match(page.nodes.get('rows').textContent,/WorkBuddy/);
+ assert.match(page.nodes.get('showing').textContent,/1 个独立 Codex 会话/);
 });
 
 test('multi-project panels expose their session projects in the main list',()=>{

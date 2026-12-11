@@ -39,6 +39,7 @@ public static class MonitorWindowBridge
         public long Handle;
         public uint ProcessId;
         public string ProcessStarted;
+        public string Application;
         public string Title;
         public string DesktopId;
         public string DesktopLabel;
@@ -79,16 +80,19 @@ public static class MonitorWindowBridge
         catch (UnauthorizedAccessException) { }
         return label;
     }
-    private static WindowInfo ReadWindow(IntPtr window)
+    private static WindowInfo ReadWindow(IntPtr window, string application = null)
     {
         if (!IsWindow(window) || GetAncestor(window, 2) != window || !IsWindowVisible(window)) throw new InvalidOperationException("Window is unavailable");
         StringBuilder className = new StringBuilder(256); GetClassName(window, className, className.Capacity);
-        if (className.ToString() != "Chrome_WidgetWin_1") throw new InvalidOperationException("Not a VS Code window");
+        if (className.ToString() != "Chrome_WidgetWin_1") throw new InvalidOperationException("Unsupported window class");
         uint processId; GetWindowThreadProcessId(window, out processId);
         WindowInfo info = new WindowInfo(); info.Handle = window.ToInt64(); info.ProcessId = processId;
         using (Process process = Process.GetProcessById((int)processId))
         {
-            if (!String.Equals(process.ProcessName, "Code", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Not a VS Code process");
+            if (String.Equals(process.ProcessName, "Code", StringComparison.OrdinalIgnoreCase)) info.Application = "codex";
+            else if (String.Equals(process.ProcessName, "WorkBuddy-app", StringComparison.OrdinalIgnoreCase)) info.Application = "workbuddy";
+            if (info.Application == null || (application != null && info.Application != application))
+                throw new InvalidOperationException("Unsupported window process");
             info.ProcessStarted = process.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture);
         }
         StringBuilder title = new StringBuilder(2048); GetWindowText(window, title, title.Capacity); info.Title = title.ToString();
@@ -107,12 +111,12 @@ public static class MonitorWindowBridge
         finally { Marshal.ReleaseComObject(manager); }
         return info;
     }
-    public static WindowInfo[] List()
+    public static WindowInfo[] List(string application)
     {
         List<WindowInfo> windows = new List<WindowInfo>();
         EnumWindows(delegate(IntPtr window, IntPtr data)
         {
-            try { windows.Add(ReadWindow(window)); }
+            try { windows.Add(ReadWindow(window, application)); }
             catch (ArgumentException) { }
             catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception) { }
