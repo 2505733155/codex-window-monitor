@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const labels={idle:'空闲',busy:'执行中',attention:'待处理',unknown:'未知'};
 let snapshot={rows:[],connection:'connecting'},linked=false,lastMessage=0,selectedId=null,filter='all';
 let navigating=false,navigationRowId=null;
-let blockRowId=null,blockSaving=false;
+let blockRowId=null,blockSaving=false,activeRowId=null;
 try{filter=localStorage.getItem('codex-filter')||'all';$('search').value=localStorage.getItem('codex-search')||'';$('idle-first').checked=localStorage.getItem('codex-idle-first')!=='false';}catch{}
 if(!['all','idle','busy','other'].includes(filter))filter='all';
 function element(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;}
@@ -31,17 +31,23 @@ function duration(row,precise=false){
  return (row.sinceKnown?'':'至少 ')+text;
 }
 function save(){try{localStorage.setItem('codex-filter',filter);localStorage.setItem('codex-search',$('search').value);localStorage.setItem('codex-idle-first',$('idle-first').checked);}catch{}}
+function visibleRows(){
+ const query=$('search').value.trim().toLowerCase();
+ return snapshot.rows.map(effective).filter(row=>(filter==='all'||row.status===filter||filter==='other'&&!['idle','busy'].includes(row.status))&&[row,...(row.sessions||[])].some(value=>((value.name||'')+' '+(value.cwd||'')).toLowerCase().includes(query)))
+  .sort((a,b)=>Number(!!a.blocked)-Number(!!b.blocked)||Number(!!b.awaitingInput)-Number(!!a.awaitingInput)||($('idle-first').checked?(a.status==='idle'?0:1)-(b.status==='idle'?0:1)||a.name.localeCompare(b.name):0));
+}
+function selectRow(id){if(id===activeRowId)return;activeRowId=id;render();}
 function render(){
- const rows=snapshot.rows.map(effective);const query=$('search').value.trim().toLowerCase();
- let visible=rows.filter(row=>(filter==='all'||row.status===filter||filter==='other'&&!['idle','busy'].includes(row.status))&&[row,...(row.sessions||[])].some(value=>((value.name||'')+' '+(value.cwd||'')).toLowerCase().includes(query)));
- visible.sort((a,b)=>Number(!!a.blocked)-Number(!!b.blocked)||Number(!!b.awaitingInput)-Number(!!a.awaitingInput)||($('idle-first').checked?(a.status==='idle'?0:1)-(b.status==='idle'?0:1)||a.name.localeCompare(b.name):0));
+ const rows=snapshot.rows.map(effective),visible=visibleRows();
  const counts={all:rows.length,idle:0,busy:0,other:0};for(const row of rows)counts[['idle','busy'].includes(row.status)?row.status:'other']++;
  for(const key of Object.keys(counts))$('count-'+key).textContent=counts[key];
  document.querySelectorAll('[data-filter]').forEach(button=>{button.classList.toggle('active',button.dataset.filter===filter);button.setAttribute('aria-pressed',String(button.dataset.filter===filter));});
  const body=$('rows');body.replaceChildren();
  if(!visible.length){const tr=element('tr'),td=element('td','empty',rows.length?'没有匹配的窗口':'尚未发现窗口；请打开 VS Code 的 Codex 面板或 WorkBuddy。');td.colSpan=4;tr.append(td);body.append(tr);}
+ if(activeRowId&&!visible.some(row=>row.id===activeRowId))activeRowId=null;
  for(const row of visible){
   const tr=element('tr',row.blocked?'blocked-row':''),projectCell=element('td'),project=element('div','project'),folder=element('span','folder','▱'),info=element('div'),name=element('div','project-name',row.name);
+  tr.dataset.rowId=row.id;tr.classList.toggle('selected-row',row.id===activeRowId);tr.setAttribute('aria-selected',String(row.id===activeRowId));tr.addEventListener('click',()=>selectRow(row.id));
   folder.setAttribute('aria-hidden','true');
   if(row.mapping==='ambiguous'||row.displayKind==='panel')name.append(element('span','short-id',panelId(row,6)));
   if(row.sessionCount>1)name.append(element('span','session-count',row.sessionCount+' 个会话'));
@@ -155,6 +161,26 @@ $('block-reason')?.addEventListener('keydown',event=>{
 $('block-form')?.addEventListener('submit',event=>{event.preventDefault();return setWindowBlocked(blockRowId,true,$('block-reason').value);});
 for(const id of ['cancel-block','close-block'])$(id)?.addEventListener('click',()=>{if(!blockSaving)$('block-dialog').close();});
 $('block-dialog')?.addEventListener('cancel',event=>{if(blockSaving)event.preventDefault();});
+function handleListKey(event){
+ if(event.isComposing||event.keyCode===229)return;
+ const focused=(document.activeElement?.tagName||'').toLowerCase();
+ if(focused==='input'||focused==='textarea')return;
+ if($('detail').open||$('window-picker')?.open||$('block-dialog')?.open)return;
+ if(event.key==='Escape'){if(activeRowId){activeRowId=null;render();}return;}
+ if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+  const ids=visibleRows().map(row=>row.id);if(!ids.length)return;
+  event.preventDefault();
+  const index=ids.indexOf(activeRowId);
+  activeRowId=ids[event.key==='ArrowDown'?(index<0?0:Math.min(index+1,ids.length-1)):(index<0?ids.length-1:Math.max(index-1,0))];
+  render();
+  [...$('rows').children].find(node=>node.dataset.rowId===activeRowId)?.scrollIntoView?.({block:'nearest'});return;
+ }
+ // A focused row button keeps its own Enter; the list only acts when focus is elsewhere.
+ if(event.key==='Enter'&&!event.repeat&&activeRowId&&!navigating&&focused!=='button'){event.preventDefault();navigateWindow(activeRowId);}
+}
+document.addEventListener('keydown',handleListKey);
+// Clicking anywhere outside the data rows drops the selection; clicks inside a row (including its buttons) keep it.
+document.addEventListener('click',event=>{if(activeRowId&&!event.target?.closest?.('[data-row-id]')){activeRowId=null;render();}});
 let stream;
 function connect(){
  stream?.close();const current=new EventSource('/events');stream=current;
