@@ -26,6 +26,34 @@ test('app-server projection follows loaded threads, status and native requests w
  assert.deepEqual(status.snapshot(),[]);
 });
 
+test('relay retains async questions through turn completion and clears accepted replies',()=>{
+ const status=new AppServerStatus();
+ const server=observeLines(message=>status.fromServer(message));
+ const client=observeLines(message=>status.fromClient(message));
+ const send=(method,params)=>server(Buffer.from(JSON.stringify({method,params})+'\n'));
+ const threadId='thread-a',turnId='turn-a';
+ const item={type:'agentMessage',id:'msg-a',delivery:'async',questions:[{question:'private one'},{question:'private two'}]};
+ const count=()=>status.snapshot()[0].questions;
+ send('thread/status/changed',{threadId,status:{type:'active'}});
+ send('item/completed',{threadId,turnId,item});
+ assert.equal(count(),2);
+ assert.doesNotMatch(JSON.stringify(status),/private/);
+ send('turn/completed',{threadId,turn:{id:turnId,status:'completed'}});
+ assert.equal(count(),2);
+ const reply={type:'userMessage',content:[{type:'text',text:'<send_user_message_question_reply>'+JSON.stringify({
+  questionItemId:JSON.stringify(['request_user_input_async','msg-a',0]),question:'private',answer:'private'
+ })+'</send_user_message_question_reply>'}]};
+ client(Buffer.from(JSON.stringify({id:17,method:'turn/steer',params:{threadId,input:reply.content}})+'\n'));
+ send('item/started',{threadId,turnId,item:reply});
+ assert.equal(count(),2);
+ send('item/completed',{threadId,turnId,item:reply});
+ assert.equal(count(),1);
+ send('item/completed',{threadId,turnId,item});
+ assert.equal(count(),1);
+ send('item/completed',{threadId,turnId:'new-turn',item:{type:'userMessage',content:[{type:'text',text:'new task'}]}});
+ assert.equal(count(),0);
+});
+
 test('relay status goes through the normal HTTP state API and expires independently',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'monitor-app-server-test-'));
  let service;

@@ -1,9 +1,10 @@
 'use strict';
 const {ProjectedJSON}=require('./stream-json.cjs');
+const {itemProjection,projectedReply}=require('./input-state.cjs');
 
 const runtimeStatus={type:'type',activeFlags:['type']};
 const thread={id:'id',cwd:'path',status:runtimeStatus};
-const shape={id:'id',method:'id',params:{thread,threadId:'id',turnId:'id',turn:{id:'id'},requestId:'id',status:runtimeStatus},
+const shape={id:'id',method:'id',params:{thread,threadId:'id',turnId:'id',turn:{id:'id',status:'type'},item:itemProjection,requestId:'id',status:runtimeStatus},
  result:{thread,data:[{id:'id',cwd:'path'}],status:'type'},error:{code:'number'}};
 const threadMethods=new Set(['thread/start','thread/resume','thread/fork','thread/unsubscribe','thread/read','thread/list']);
 const statuses=new Set(['idle','active','notLoaded','systemError','unknown']);
@@ -34,10 +35,10 @@ function requestId(id){
  return Number.isSafeInteger(id)||typeof id==='string'&&id.length<=100?JSON.stringify(id):null;
 }
 class AppServerStatus{
- constructor(){this.sessions=new Map();this.requests=new Map();this.questions=new Map();this.directories=new Map();this.ready=false;}
+ constructor(){this.sessions=new Map();this.requests=new Map();this.questions=new Map();this.asyncQuestions=new Map();this.directories=new Map();this.ready=false;}
  invalidate(){
   for(const row of this.sessions.values()){row.type='unknown';row.flags=[];}
-  this.requests.clear();this.questions.clear();
+  this.requests.clear();this.questions.clear();this.asyncQuestions.clear();
  }
  fromClient(message){
   const id=requestId(message?.id),method=message?.method;
@@ -63,8 +64,32 @@ class AppServerStatus{
    flags:Array.isArray(status?.activeFlags)?status.activeFlags.filter(flag=>typeof flag==='string'&&flag.length<=50).slice(0,20):[]});
  }
  remove(id){
-  this.sessions.delete(id);
+  this.sessions.delete(id);this.asyncQuestions.delete(id);
   for(const [request,value]of this.questions)if(value.threadId===id)this.questions.delete(request);
+ }
+ observeQuestionItem(threadId,turnId,item,completed){
+  if(!this.sessions.has(threadId)||!validId(turnId)||!item)return;
+  let current=this.asyncQuestions.get(threadId);
+  if(item.type==='agentMessage'&&item.delivery==='async'&&typeof item.id==='string'&&item.id.length>0&&item.id.length<=512&&item.questions?.length){
+   if(current?.turnId!==turnId){
+    current={turnId,pending:new Set(),answered:new Set()};
+    this.asyncQuestions.set(threadId,current);
+   }
+   for(let index=0;index<Math.min(item.questions.length,512)&&current.pending.size+current.answered.size<512;index++){
+    const key=JSON.stringify(['request_user_input_async',item.id,index]);
+    if(!current.answered.has(key))current.pending.add(key);
+   }
+   return;
+  }
+  if(!completed||!current||item.type!=='userMessage'&&item.type!=='steeringUserMessage')return;
+  if(item.type==='steeringUserMessage'&&item.status!=='accepted'&&item.steerAcknowledged!==true)return;
+  const parts=item.input||item.content||[];
+  const replies=parts.map(part=>projectedReply(part?.text)).filter(Boolean);
+  if(replies.some(reply=>reply.invalid))return;
+  const ids=replies.flatMap(reply=>reply.ids);
+  if(ids.length){
+   for(const key of ids)if(current.pending.delete(key))current.answered.add(key);
+  }else if(parts.length&&current.turnId!==turnId)this.asyncQuestions.delete(threadId);
  }
  fromServer(message){
   const id=requestId(message?.id),params=message?.params,threadId=params?.threadId;
@@ -72,6 +97,8 @@ class AppServerStatus{
    case 'thread/status/changed':this.store(threadId,params.status);return;
    case 'thread/started':if(params?.thread)this.store(params.thread.id,params.thread.status,params.thread.cwd);return;
    case 'thread/closed':case 'thread/archived':this.remove(threadId);return;
+   case 'item/started':case 'item/completed':
+    this.observeQuestionItem(threadId,params?.turnId,params?.item,message.method==='item/completed');return;
    case 'item/tool/requestUserInput':
     if(id!==null&&validId(threadId)&&this.questions.size<512)this.questions.set(id,{threadId,turnId:params.turnId});
     return;
@@ -81,6 +108,7 @@ class AppServerStatus{
     return;
    }
    case 'turn/completed':
+    if(this.asyncQuestions.get(threadId)?.turnId===params?.turn?.id&&['failed','interrupted'].includes(params?.turn?.status))this.asyncQuestions.delete(threadId);
     if(validId(params?.turn?.id)){
      for(const [key,value]of this.questions)if(value.threadId===threadId&&value.turnId===params.turn.id)this.questions.delete(key);
     }
@@ -110,7 +138,7 @@ class AppServerStatus{
  snapshot(){
   const counts=new Map();
   for(const {threadId}of this.questions.values())counts.set(threadId,(counts.get(threadId)||0)+1);
-  return [...this.sessions.values()].map(row=>({...row,questions:counts.get(row.threadId)||0}));
+  return [...this.sessions.values()].map(row=>({...row,questions:Math.min(512,(counts.get(row.threadId)||0)+(this.asyncQuestions.get(row.threadId)?.pending.size||0))}));
  }
 }
 

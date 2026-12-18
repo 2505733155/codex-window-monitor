@@ -37,6 +37,7 @@ function compactReply(text,overflow=false){
  const value=overflow?{ids:[],invalid:true}:replyMetadata(text,{left:1000});
  return {[REPLY_METADATA]:value};
 }
+function projectedReply(value){return value?.[REPLY_METADATA];}
 class InputState{
  constructor(){this.data=null;this.invalid=false;this.cached=null;}
  project(value,shape,budget){
@@ -50,7 +51,7 @@ class InputState{
   }
   if(shape==='question')return null;
   if(shape==='reply'){
-   const prepared=value?.[REPLY_METADATA];
+   const prepared=projectedReply(value);
    const result=prepared?{ids:prepared.ids.slice(),...(prepared.invalid?{invalid:true}:{})}:replyMetadata(value,budget);
    if(prepared)budget.left-=result.ids.length;
    if(result.invalid||budget.left<0)this.invalid=true;return result;
@@ -186,4 +187,4 @@ class InputState{
   return this.cached={pendingInputCount:pending.size,inputSync:invalid||!history?'unknown':this.currentComplete(history,current)?'complete':'partial'};
  }
 }
-module.exports={InputState,compactReply,fieldsFor,itemProjection:itemSchema,historyProjection:{kind:'type',...schema}};
+module.exports={InputState,compactReply,projectedReply,fieldsFor,itemProjection:itemSchema,historyProjection:{kind:'type',...schema}};
